@@ -14,7 +14,7 @@ npm run dev
 Open http://localhost:3000 (do not open index.html directly).
 Create an account using a test email and password (minimum 8 characters). Accounts and tasks are stored in the local SQLite database in `data/tasker.db`. Never commit this database.
 
-## Authentication regression tests
+## Application regression tests
 
 Install the locked dependencies with `npm ci`, then run:
 
@@ -26,8 +26,19 @@ The tests use the real Express API and temporary SQLite databases, with JSDOM
 for the browser form logic. They verify sign-up, logout and re-login with the
 same account, password confirmation, rejected duplicate registration and wrong
 passwords, workspace isolation, and saved tasks after restarting the server.
+Subject/task regressions cover duplicate-name conflicts, preserving historical
+subject labels after deletion, filtering and editing existing tasks, recurrence,
+and editing the correct task when the list order changes.
 They never use the live database. For deployment, verify that `DATA_DIR`
 points to persistent storage and back up the existing database before redeploying.
+
+## Subject lifecycle
+
+Duplicating an existing subject name for the same account returns HTTP 409.
+Deleting a subject keeps its original label on existing tasks: those tasks are
+still filterable, editable, and completable, including their recurring copies.
+New tasks and subject changes must use an active subject or General. Deleted
+subject labels are marked in filters and while editing their original tasks.
 
 ## Architecture
 

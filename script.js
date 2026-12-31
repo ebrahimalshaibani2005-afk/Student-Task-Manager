@@ -80,6 +80,11 @@ function setAuthMode(createAccount) {
   $("authButton").textContent = signup ? "Sign Up" : "Login";
   $("switchAuth").textContent = signup ? "Back to Login" : "Create an account";
   $("password").value = "";
+  $("password").autocomplete = signup ? "new-password" : "current-password";
+  $("confirmBox").hidden = !signup;
+  $("confirmPassword").disabled = !signup;
+  $("confirmPassword").required = signup;
+  $("confirmPassword").value = "";
   $("authError").textContent = "";
 }
 
@@ -102,6 +107,10 @@ $("authForm").onsubmit = async event => {
   try {
     const email = $("email").value.trim().toLowerCase();
     const password = $("password").value;
+    if (signup && password !== $("confirmPassword").value) {
+      $("authError").textContent = "Passwords do not match.";
+      return;
+    }
     const result = await api(signup ? "/auth/signup" : "/auth/login", "POST", { email, password });
     $("authForm").reset();
     setAuthMode(false);

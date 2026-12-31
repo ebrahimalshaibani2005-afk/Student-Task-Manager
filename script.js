@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 let user = null, tasks = [], subjects = [];
-let signup = false, editIndex = -1;
+let signup = false, editingTaskId = null;
 let authBusy = false;
 let month = new Date();
 let selectedDay = "";
@@ -158,12 +158,34 @@ $("subjectForm").onsubmit = async e => {
   } catch (error) { errorMessage(error); }
 };
 
+function showTaskSubjectChoices(preferred = $("taskSubject").value) {
+  const names = new Set(["General", ...subjects.map(s => s.name)]);
+  const task = tasks.find(t => t.id === editingTaskId);
+  const select = $("taskSubject");
+  select.replaceChildren(...[...names].map(name => new Option(name, name)));
+
+  // Deleted subjects are selectable only on a task that already has that label.
+  if (task && !names.has(task.subject)) {
+    select.add(new Option(task.subject + " (deleted)", task.subject));
+    names.add(task.subject);
+  }
+
+  select.value = names.has(preferred) ? preferred :
+    task && names.has(task.subject) ? task.subject : "General";
+}
+
 function showSubjects() {
   $("subjectList").replaceChildren();
   const selected = $("subjectFilter").value;
-  const taskSelection = $("taskSubject").value;
+  const activeNames = new Set(["General", ...subjects.map(s => s.name)]);
+  const filterNames = new Set([...activeNames, ...tasks.map(t => t.subject)]);
   $("subjectFilter").replaceChildren(new Option("All Subjects", "all"));
-  $("taskSubject").replaceChildren(new Option("General", "General"));
+
+  filterNames.forEach(name => {
+    $("subjectFilter").add(new Option(activeNames.has(name) ? name : name + " (deleted)", name));
+  });
+  $("subjectFilter").value = filterNames.has(selected) ? selected : "all";
+  showTaskSubjectChoices();
 
   subjects.forEach(subject => {
     const row = document.createElement("div");
@@ -182,13 +204,7 @@ function showSubjects() {
     };
     row.append(label, remove);
     $("subjectList").append(row);
-    $("subjectFilter").add(new Option(subject.name, subject.name));
-    $("taskSubject").add(new Option(subject.name, subject.name));
   });
-
-  const names = subjects.map(s => s.name);
-  $("subjectFilter").value = names.includes(selected) ? selected : "all";
-  $("taskSubject").value = names.includes(taskSelection) ? taskSelection : "General";
 }
 
 // 5. Add and Edit Task
@@ -202,18 +218,19 @@ $("taskFormElement").onsubmit = async e => {
   };
   if (!task.name || !task.date) return;
   try {
-    if (editIndex === -1)
+    if (editingTaskId === null)
       await api("/tasks", "POST", task);
     else
-      await api("/tasks/" + tasks[editIndex].id, "PATCH", task);
+      await api("/tasks/" + editingTaskId, "PATCH", task);
     cancelEdit();
     await loadData();
   } catch (error) { errorMessage(error); }
 };
 
 function cancelEdit() {
-  editIndex = -1;
+  editingTaskId = null;
   $("taskFormElement").reset();
+  showTaskSubjectChoices("General");
   $("formTitle").textContent = "✏️ Create a Task";
   $("saveTaskBtn").textContent = "+ Add Task";
   $("cancelEdit").hidden = true;
@@ -223,11 +240,11 @@ $("cancelEdit").onclick = cancelEdit;
 
 function editTask(i) {
   let t = tasks[i];
-  editIndex = i;
+  editingTaskId = t.id;
 
   $("taskName").value = t.name;
   $("taskDate").value = t.date;
-  $("taskSubject").value = t.subject;
+  showTaskSubjectChoices(t.subject);
   $("taskRepeat").value = t.repeat;
 
   $("formTitle").textContent = "Edit Task";

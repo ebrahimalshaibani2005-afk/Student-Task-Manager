@@ -180,7 +180,10 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const updates = validate(taskSchema.partial().refine(v => Object.keys(v).length > 0), req.body, res);
   if (!updates) return;
   const changed = { ...taskOutput(original), ...updates };
-  if (changed.subject !== "General" && !db.prepare("SELECT id FROM subjects WHERE user_id = ? AND name = ?").get(req.user.id, changed.subject)) {
+  // Existing tasks keep their historical subject label after deletion.
+  // Only a new assignment must refer to an active subject.
+  if (changed.subject !== original.subject && changed.subject !== "General" &&
+      !db.prepare("SELECT id FROM subjects WHERE user_id = ? AND name = ?").get(req.user.id, changed.subject)) {
     return res.status(400).json({ error: "Unknown subject" });
   }
   db.exec("BEGIN");

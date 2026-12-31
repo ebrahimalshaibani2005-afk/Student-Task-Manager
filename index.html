@@ -18,11 +18,17 @@
     <p>Stay organized. Get things done.</p>
 
     <label for="email">Email</label>
-    <input id="email" type="email" placeholder="you@example.com" required>
+    <input id="email" type="email" placeholder="you@example.com" autocomplete="username" maxlength="254" required>
 
     <label for="password">Password</label>
     <input id="password" type="password" placeholder="At least 8 characters"
-           minlength="8" required>
+           minlength="8" maxlength="128" autocomplete="current-password" required>
+
+    <div id="confirmBox" hidden>
+      <label for="confirmPassword">Confirm Password</label>
+      <input id="confirmPassword" type="password" placeholder="Confirm your password"
+             minlength="8" maxlength="128" autocomplete="new-password" disabled>
+    </div>
 
     <button id="authButton" type="submit">Login</button>
     <p id="authError" class="error" role="alert" aria-live="polite"></p>

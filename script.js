@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 let user = null, tasks = [], subjects = [];
 let signup = false, editIndex = -1;
+let authBusy = false;
 let month = new Date();
 let selectedDay = "";
 
@@ -34,54 +35,116 @@ function errorMessage(error) {
   alert(error.message || "Something went wrong");
 }
 async function loadData() {
-  [tasks, subjects] = await Promise.all([api("/tasks"), api("/subjects")]);
+  const account = user;
+  if (!account) return;
+  try {
+    const [nextTasks, nextSubjects] = await Promise.all([api("/tasks"), api("/subjects")]);
+    // A response from a previous login must not populate another workspace.
+    if (user !== account) return;
+    tasks = nextTasks;
+    subjects = nextSubjects;
+    refresh();
+  } catch (error) {
+    if (user === account) throw error;
+  }
+}
+
+function resetWorkspace() {
+  tasks = [];
+  subjects = [];
+  month = new Date();
+  selectedDay = "";
+  cancelEdit();
+  $("search").value = "";
+  $("filter").value = "all";
+  $("subjectFilter").value = "all";
+  $("subjectForm").reset();
+  $("welcomeName").textContent = "Student";
+  $("selectedDate").textContent = "Select a date";
+  $("dayTasks").replaceChildren();
   refresh();
 }
+
 async function openDashboard(account) {
+  resetWorkspace();
   user = account;
   $("welcomeName").textContent = account.email.split("@")[0];
   $("authPage").hidden = true;
   $("app").hidden = false;
   try { await loadData(); } catch (error) { errorMessage(error); }
 }
-$("switchAuth").onclick = event => {
-  event.preventDefault();
-  signup = !signup;
+
+function setAuthMode(createAccount) {
+  signup = createAccount;
   $("authTitle").textContent = signup ? "Create Account" : "Welcome back!";
   $("authButton").textContent = signup ? "Sign Up" : "Login";
   $("switchAuth").textContent = signup ? "Back to Login" : "Create an account";
+  $("password").value = "";
+  $("password").autocomplete = signup ? "new-password" : "current-password";
+  $("confirmBox").hidden = !signup;
+  $("confirmPassword").disabled = !signup;
+  $("confirmPassword").required = signup;
+  $("confirmPassword").value = "";
   $("authError").textContent = "";
+}
+
+function setAuthBusy(busy) {
+  authBusy = busy;
+  $("authButton").disabled = busy;
+  $("switchAuth").setAttribute("aria-disabled", String(busy));
+}
+
+$("switchAuth").onclick = event => {
+  event.preventDefault();
+  if (!authBusy) setAuthMode(!signup);
 };
+
 $("authForm").onsubmit = async event => {
   event.preventDefault();
+  if (authBusy) return;
   $("authError").textContent = "";
-  $("authButton").disabled = true;
+  setAuthBusy(true);
   try {
     const email = $("email").value.trim().toLowerCase();
     const password = $("password").value;
+    if (signup && password !== $("confirmPassword").value) {
+      $("authError").textContent = "Passwords do not match.";
+      return;
+    }
     const result = await api(signup ? "/auth/signup" : "/auth/login", "POST", { email, password });
     $("authForm").reset();
+    setAuthMode(false);
     await openDashboard(result.user);
   } catch (error) {
     $("authError").textContent = error.message;
   } finally {
-    $("authButton").disabled = false;
+    setAuthBusy(false);
   }
 };
+
 $("logoutBtn").onclick = async () => {
+  $("logoutBtn").disabled = true;
   try {
     await api("/auth/logout", "POST");
     user = null;
-    tasks = [];
-    subjects = [];
     $("app").hidden = true;
+    resetWorkspace();
+    $("authForm").reset();
+    setAuthMode(false);
     $("authPage").hidden = false;
-  } catch (error) { errorMessage(error); }
+  } catch (error) {
+    errorMessage(error);
+  } finally {
+    $("logoutBtn").disabled = false;
+  }
 };
+
+setAuthMode(false);
+setAuthBusy(true);
 api("/me").then(result => openDashboard(result.user)).catch(() => {
   $("app").hidden = true;
   $("authPage").hidden = false;
-});
+}).finally(() => setAuthBusy(false));
 
 // 4. Subject Management
 $("subjectForm").onsubmit = async e => {

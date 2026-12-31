@@ -14,6 +14,21 @@ npm run dev
 Open http://localhost:3000 (do not open index.html directly).
 Create an account using a test email and password (minimum 8 characters). Accounts and tasks are stored in the local SQLite database in `data/tasker.db`. Never commit this database.
 
+## Authentication regression tests
+
+Install the locked dependencies with `npm ci`, then run:
+
+```bash
+npm test
+```
+
+The tests use the real Express API and temporary SQLite databases, with JSDOM
+for the browser form logic. They verify sign-up, logout and re-login with the
+same account, password confirmation, rejected duplicate registration and wrong
+passwords, workspace isolation, and saved tasks after restarting the server.
+They never use the live database. For deployment, verify that `DATA_DIR`
+points to persistent storage and back up the existing database before redeploying.
+
 ## Architecture
 
 Browser (HTML/CSS/JS) → same-origin REST API (Express) → SQLite.

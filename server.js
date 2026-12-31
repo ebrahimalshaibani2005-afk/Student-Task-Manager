@@ -143,13 +143,11 @@ app.get("/api/subjects", requireAuth, (req, res) => {
 app.post("/api/subjects", requireAuth, (req, res) => {
   const input = validate(subjectSchema, req.body, res);
   if (!input) return;
-  try {
-    const result = db.prepare("INSERT INTO subjects (user_id, name) VALUES (?, ?)").run(req.user.id, input.name);
-    res.status(201).json({ id: Number(result.lastInsertRowid), name: input.name });
-  } catch (error) {
-    if (error.code?.includes("CONSTRAINT")) return res.status(409).json({ error: "Subject already exists" });
-    throw error;
-  }
+  // Let the unique constraint resolve duplicate requests atomically.
+  const result = db.prepare("INSERT INTO subjects (user_id, name) VALUES (?, ?) ON CONFLICT(user_id, name) DO NOTHING")
+    .run(req.user.id, input.name);
+  if (!result.changes) return res.status(409).json({ error: "Subject already exists" });
+  res.status(201).json({ id: Number(result.lastInsertRowid), name: input.name });
 });
 app.delete("/api/subjects/:id", requireAuth, (req, res) => {
   const result = db.prepare("DELETE FROM subjects WHERE id = ? AND user_id = ?").run(req.params.id, req.user.id);

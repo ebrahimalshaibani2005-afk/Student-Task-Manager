@@ -150,7 +150,7 @@ api("/me").then(result => openDashboard(result.user)).catch(() => {
 $("subjectForm").onsubmit = async e => {
   e.preventDefault();
   const name = $("subjectName").value.trim();
-  if (!name || subjects.some(s => s.name === name)) return;
+  if (!name) return;
   try {
     await api("/subjects", "POST", { name });
     $("subjectName").value = "";

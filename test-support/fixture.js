@@ -28,7 +28,7 @@ async function freePort() {
   return port;
 }
 
-export async function fixture(t) {
+export async function fixture(t, initialize) {
   const data = await mkdtemp(join(tmpdir(), "tasker-test-"));
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
@@ -59,8 +59,9 @@ export async function fixture(t) {
     throw new Error("Server did not start: " + logs);
   }
   t.after(async () => { await stop(); await rm(data, { recursive: true, force: true }); });
+  if (initialize) await initialize(data);
   await start();
-  return { base, restart: async () => { await stop(); await start(); } };
+  return { base, dataDir: data, restart: async () => { await stop(); await start(); } };
 }
 
 export async function client(t, base) {

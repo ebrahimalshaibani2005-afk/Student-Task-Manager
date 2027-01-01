@@ -88,6 +88,15 @@ function assertLayout(db, version) {
       throw new Error("Unexpected columns in Tasker table " + table);
     }
   }
+  if (version === SCHEMA_VERSION) {
+    const references = db.prepare("PRAGMA foreign_key_list(tasks)").all();
+    const ownerRef = references.find(row => row.table === "subjects" && row.from === "user_id" && row.to === "user_id");
+    const idRef = references.find(row => row.table === "subjects" && row.from === "subject_id" && row.to === "id");
+    const detachTrigger = db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name='subjects_keep_task_history'").get();
+    if (!ownerRef || !idRef || ownerRef.id !== idRef.id || !detachTrigger) {
+      throw new Error("Tasker subject relationship is missing or incomplete");
+    }
+  }
 }
 
 export function verifyDatabase(db) {
@@ -123,7 +132,10 @@ export function createBackup(db, destination, { clearSessions = false } = {}) {
         verifyDatabase(snapshot);
       }
     } finally { snapshot.close(); }
-    // A hard link publishes the file atomically and never overwrites a backup.
+    // Flush the validated snapshot before publishing it. A hard link
+    // publishes atomically and never overwrites an existing backup.
+    const handle = fs.openSync(file, "r+");
+    try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
     fs.linkSync(file, target);
     return target;
   } finally {
@@ -199,7 +211,7 @@ export function openDatabase(dataDir = process.env.DATA_DIR || "./data") {
       assertLayout(db, 0);
       migrateLegacy(db, path.dirname(file));
     } else {
-      assertLayout(db, version);
+      verifyDatabase(db);
     }
     db.exec("PRAGMA journal_mode = WAL;");
     return db;

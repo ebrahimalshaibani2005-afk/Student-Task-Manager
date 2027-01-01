@@ -105,7 +105,7 @@ export function verifyDatabase(db) {
 
 // VACUUM INTO uses SQLite's own consistent snapshot mechanism, including
 // committed WAL data. A staged file is checked before it is published.
-export function createBackup(db, destination) {
+export function createBackup(db, destination, { clearSessions = false } = {}) {
   const target = path.resolve(destination);
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   if (fs.existsSync(target)) throw new Error("Backup destination already exists: " + target);
@@ -114,8 +114,15 @@ export function createBackup(db, destination) {
   try {
     db.prepare("VACUUM INTO ?").run(file);
     fs.chmodSync(file, 0o600);
-    const snapshot = new DatabaseSync(file, { readOnly: true });
-    try { verifyDatabase(snapshot); } finally { snapshot.close(); }
+    const snapshot = new DatabaseSync(file, { readOnly: !clearSessions });
+    try {
+      verifyDatabase(snapshot);
+      // A restored point-in-time database must not resurrect revoked sessions.
+      if (clearSessions) {
+        snapshot.exec("DELETE FROM sessions;");
+        verifyDatabase(snapshot);
+      }
+    } finally { snapshot.close(); }
     // A hard link publishes the file atomically and never overwrites a backup.
     fs.linkSync(file, target);
     return target;

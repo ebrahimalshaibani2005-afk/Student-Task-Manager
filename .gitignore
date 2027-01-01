@@ -7,3 +7,8 @@ data/
 backups/
 *.db-journal
 .tasker-snapshot-*/
+
+.env.*
+!.env.example
+.neon
+*.dump

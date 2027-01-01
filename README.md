@@ -31,8 +31,7 @@ subject labels after deletion, filtering and editing existing tasks, recurrence,
 and editing the correct task when the list order changes. Database tests cover
 legacy migration, rollback, owner-scoped foreign keys, backup, safe recovery,
 and login with migrated accounts.
-They never use the live database. For deployment, verify that `DATA_DIR`
-points to persistent storage and back up the existing database before redeploying.
+PostgreSQL integration tests use a real embedded PostgreSQL engine (PGlite) in temporary storage, including a restart, cross-account isolation and verified SQLite import. Tests never use `DATABASE_URL` from the environment or the live database.
 
 ## Subject lifecycle
 
@@ -49,12 +48,16 @@ so deleting or re-creating a subject does not silently reassign historical tasks
 
 ## Architecture
 
-Browser (HTML/CSS/JS) → same-origin REST API (Express) → SQLite.
+Browser (HTML/CSS/JS) → same-origin REST API (Express) → SQLite locally or PostgreSQL in a hosted environment.
 
 - `index.html`: semantic markup and forms
 - `style.css`: responsive Grid and Flexbox layout
 - `script.js`: DOM updates, events, fetch, async/await
-- `server.js`: middleware, routing, validation, sessions, task/subject APIs
+- `server.js`: startup and database selection
+- `app.js`: middleware, routing, validation, sessions, task/subject APIs
+- `data-store.js`: parameterized async database operations, transactions, backend selection
+- `postgres-schema.sql`: versioned PostgreSQL schema
+- `postgres-maintenance.js`: explicit PostgreSQL initialization and import from verified SQLite backup
 - `database.js`: SQLite connection, versioned schema, automatic migration and backup
 - `database-maintenance.js`: offline recovery and database maintenance commands
 - `data/tasker.db`: local persistent data (ignored by Git)
@@ -127,11 +130,17 @@ storage. A backup on the same ephemeral filesystem is not disaster recovery.
 
 **GitHub Pages only hosts static frontend content.** To use live login and saved tasks, deploy this as a Node.js web service. For hosted persistence, SQLite needs a persistent disk, with `DATA_DIR` pointing to its mount; otherwise redeploys can reset data. A managed PostgreSQL service is preferable for larger deployments. Do not expose the `data` directory to web clients.
 
-Before deploying the new schema, confirm Render's configured branch, persistent
-disk mount and matching `DATA_DIR`, make an off-service backup, and stop old
-application writers during the migration. Confirm the recovered account and
-tasks in a separate test environment before switching production. Never point
-an older server build at the migrated database.
+### Hosted PostgreSQL (Neon or compatible managed PostgreSQL)
+
+1. Provision a dedicated PostgreSQL 15+ database in the region of the web service. Use an isolated development database/branch for tests, not production.
+2. Initialize the empty database using a direct (non-pooled) connection. Set `DATABASE_URL_UNPOOLED` in the shell securely, then run `npm run pg:init`. This refuses nonempty databases. The app does not create schema on startup.
+3. If migrating existing SQLite data, stop old application writers, obtain a verified off-service SQLite backup, then run `npm run pg:import -- /path/to/backup.db` against the dedicated empty target. The import preserves users, password hashes, subject IDs, historical labels and task flags, checks row counts, and resets identity sequences. Sessions are not transferred. It refuses to overwrite a populated target and leaves the source unchanged. If the old service has no shell or backup, do not switch until the owner confirms the old data can be abandoned or can be recovered.
+4. In Render, set the secret `DATABASE_URL` to the pooled PostgreSQL connection string, `NODE_ENV=production`, and health check `/api/health`. Keep URLs and credentials out of Git and browser code. Do not copy the admin/direct URL into frontend assets. TLS certificate verification is required. Configure the Git branch as `main` only after a backup/import or explicit approval to start fresh. The production server refuses to start on ephemeral SQLite without explicit `SQLITE_PERSISTENT=true` and `DATA_DIR`.
+5. Deploy and verify sign-up, logout, re-login, creating and editing tasks, owner isolation, and persistence after an application restart. Health checks verify the database connection.
+
+PostgreSQL schema v1 uses a composite foreign key and `ON DELETE SET NULL (subject_id)` to preserve subject history. Per-owner transactions serialize workspace mutations so concurrent task completions cannot create duplicate recurrence copies. Local SQLite uses a serialized write transaction and retains the existing backup/recovery commands.
+
+SQLite maintenance commands do **not** back up PostgreSQL. For PostgreSQL use `pg_dump` with the direct connection, store encrypted copies off-service, and test restoration against an isolated database. Keep durable backups regardless of hosting tier; free providers have quotas and limitations. Never publish database dumps or credentials.
 
 ## Course coverage
 

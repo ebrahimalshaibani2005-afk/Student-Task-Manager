@@ -42,7 +42,7 @@ export async function fixture(t, initialize) {
   async function start() {
     child = spawn(process.execPath, ["server.js"], {
       cwd: root,
-      env: { ...process.env, NODE_ENV: "test", DATA_DIR: data, PORT: String(port) },
+      env: { ...process.env, NODE_ENV: "test", DATABASE_URL: "", DATA_DIR: data, PORT: String(port) },
       stdio: ["ignore", "pipe", "pipe"]
     });
     let logs = "";

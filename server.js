@@ -5,48 +5,13 @@ import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import path from "node:path";
-import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { openDatabase } from "./database.js";
 
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(process.env.DATA_DIR || "./data");
-fs.mkdirSync(dataDir, { recursive: true });
-const db = new DatabaseSync(path.join(dataDir, "tasker.db"));
-
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY,
-    email TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS sessions (
-    id_hash TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS subjects (
-    id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    UNIQUE(user_id, name)
-  );
-  CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    date TEXT NOT NULL,
-    subject TEXT NOT NULL DEFAULT 'General',
-    repeat TEXT NOT NULL DEFAULT 'none',
-    done INTEGER NOT NULL DEFAULT 0,
-    next_created INTEGER NOT NULL DEFAULT 0,
-    CHECK(repeat IN ('none', 'daily', 'weekly'))
-  );
-`);
+const db = openDatabase();
 
 app.disable("x-powered-by");
 app.use(helmet({ contentSecurityPolicy: false }));
@@ -101,9 +66,17 @@ function requireAuth(req, res, next) {
   next();
 }
 function taskOutput(t) {
-  return { id: t.id, name: t.name, date: t.date, subject: t.subject, repeat: t.repeat, done: !!t.done, nextCreated: !!t.next_created };
+  return { id: t.id, name: t.name, date: t.date, subject: t.subject, subjectId: t.subject_id,
+    repeat: t.repeat, done: !!t.done, nextCreated: !!t.next_created };
 }
 const getTask = db.prepare("SELECT * FROM tasks WHERE id = ? AND user_id = ?");
+
+// Preserve the existing name-based API while resolving all new assignments
+// to the actual subject ID owned by the authenticated user.
+function findSubjectId(userId, name) {
+  if (name === "General") return null;
+  return db.prepare("SELECT id FROM subjects WHERE user_id = ? AND name = ?").get(userId, name)?.id;
+}
 
 app.post("/api/auth/signup", authLimit, async (req, res) => {
   const values = validate(authSchema, req.body, res);
@@ -168,10 +141,10 @@ app.get("/api/tasks", requireAuth, (req, res) => {
 app.post("/api/tasks", requireAuth, (req, res) => {
   const input = validate(taskSchema, req.body, res);
   if (!input) return;
-  if (input.subject !== "General" && !db.prepare("SELECT id FROM subjects WHERE user_id = ? AND name = ?").get(req.user.id, input.subject)) {
-    return res.status(400).json({ error: "Unknown subject" });
-  }
-  const result = db.prepare("INSERT INTO tasks (user_id, name, date, subject, repeat, done) VALUES (?, ?, ?, ?, ?, ?)").run(req.user.id, input.name, input.date, input.subject, input.repeat, Number(input.done ?? false));
+  const subjectId = findSubjectId(req.user.id, input.subject);
+  if (subjectId === undefined) return res.status(400).json({ error: "Unknown subject" });
+  const result = db.prepare("INSERT INTO tasks (user_id, name, date, subject, subject_id, repeat, done) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(req.user.id, input.name, input.date, input.subject, subjectId, input.repeat, Number(input.done ?? false));
   res.status(201).json(taskOutput(getTask.get(Number(result.lastInsertRowid), req.user.id)));
 });
 app.patch("/api/tasks/:id", requireAuth, (req, res) => {
@@ -182,20 +155,18 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const changed = { ...taskOutput(original), ...updates };
   // Existing tasks keep their historical subject label after deletion.
   // Only a new assignment must refer to an active subject.
-  if (changed.subject !== original.subject && changed.subject !== "General" &&
-      !db.prepare("SELECT id FROM subjects WHERE user_id = ? AND name = ?").get(req.user.id, changed.subject)) {
-    return res.status(400).json({ error: "Unknown subject" });
-  }
+  const subjectId = changed.subject === original.subject ? original.subject_id : findSubjectId(req.user.id, changed.subject);
+  if (subjectId === undefined) return res.status(400).json({ error: "Unknown subject" });
   db.exec("BEGIN");
   try {
-    db.prepare("UPDATE tasks SET name = ?, date = ?, subject = ?, repeat = ?, done = ? WHERE id = ? AND user_id = ?")
-      .run(changed.name, changed.date, changed.subject, changed.repeat, Number(changed.done), original.id, req.user.id);
+    db.prepare("UPDATE tasks SET name = ?, date = ?, subject = ?, subject_id = ?, repeat = ?, done = ? WHERE id = ? AND user_id = ?")
+      .run(changed.name, changed.date, changed.subject, subjectId, changed.repeat, Number(changed.done), original.id, req.user.id);
     if (changed.done && !original.done && changed.repeat !== "none" && !original.next_created) {
       const next = new Date(changed.date + "T12:00:00Z");
       next.setUTCDate(next.getUTCDate() + (changed.repeat === "daily" ? 1 : 7));
       const date = next.toISOString().slice(0, 10);
-      db.prepare("INSERT INTO tasks (user_id, name, date, subject, repeat) VALUES (?, ?, ?, ?, ?)")
-        .run(req.user.id, changed.name, date, changed.subject, changed.repeat);
+      db.prepare("INSERT INTO tasks (user_id, name, date, subject, subject_id, repeat) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(req.user.id, changed.name, date, changed.subject, subjectId, changed.repeat);
       db.prepare("UPDATE tasks SET next_created = 1 WHERE id = ? AND user_id = ?").run(original.id, req.user.id);
     }
     db.exec("COMMIT");
